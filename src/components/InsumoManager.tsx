@@ -25,8 +25,8 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
   const [tab, setTab] = useState<'list' | 'create'>('list');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<{ key: 'name' | 'created_at'; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' });
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [deleteSuccess, setDeleteSuccess] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingName, setPendingName] = useState<string | null>(null);
   const { getDraft, saveDraft, removeDraft } = useFormDraft();
@@ -91,17 +91,17 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
     } finally { setSaving(false); }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = (id: number) => {
+    setDeleteSuccess(false);
     setPendingDeleteId(id);
-    setDeleteModalOpen(true);
   };
 
-  const handleDeleteConfirm = async (adminCreds?: { username: string; password: string }, token?: string) => {
+  const handleDeleteConfirm = async (adminCreds?: { username: string; password: string }) => {
     if (pendingDeleteId === null) return;
-    const res: any = await db.insumos.remove(pendingDeleteId, adminCreds, token ?? sessionToken ?? undefined);
-    if (!res?.success) { setFormError(res?.error ?? 'Erro ao excluir.'); return; }
-    reload();
-    setPendingDeleteId(null);
+    const result = await db.insumos.remove(pendingDeleteId, adminCreds, sessionToken ?? undefined);
+    if (!result?.success) throw new Error(result?.error ?? 'Erro ao excluir o insumo.');
+    setDeleteSuccess(true);
+    void reload().catch(() => { /* A falha de carregamento já aparece na lista. */ });
   };
 
   const handleRowSave = async () => {
@@ -217,6 +217,11 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
           <div className="p-6 space-y-6">{formBlock}</div>
         ) : (
           <div className="p-6 space-y-6">
+            {deleteSuccess && (
+              <p role="status" className="flex items-center gap-1.5 text-xs font-semibold text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+                <CheckCircle className="w-3.5 h-3.5 shrink-0" /> Insumo excluído com sucesso.
+              </p>
+            )}
             {loading && <LoadingState />}
             {error && <ErrorState message={error} onRetry={reload} />}
             {!loading && !error && (
@@ -277,7 +282,7 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
                             ) : (
                               <>
                                 <button onClick={() => { setRowDraft(m.name); setEditingRow(m.id); setFormError(''); }} className="text-zinc-400 hover:text-blue-700 text-sm transition-colors">Editar</button>
-                                <button onClick={() => handleDelete(m.id)} className="text-zinc-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                                <button onClick={() => handleDelete(m.id)} aria-label={`Excluir insumo ${m.name}`} className="text-zinc-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
                               </>
                             )}
                           </td>
@@ -294,8 +299,8 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
         )}
       </div>
       <AdminAuthModal
-        isOpen={deleteModalOpen}
-        onClose={() => { setDeleteModalOpen(false); setPendingDeleteId(null); }}
+        isOpen={pendingDeleteId !== null}
+        onClose={() => setPendingDeleteId(null)}
         onConfirm={handleDeleteConfirm}
         title="Excluir insumo"
         message="Esta ação não pode ser desfeita. O insumo será removido permanentemente."

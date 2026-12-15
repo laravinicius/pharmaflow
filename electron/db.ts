@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import mysql from 'mysql2/promise';
+import type { ResultSetHeader } from 'mysql2/promise';
 import { formatDbError, isUnsupportedAuthPluginError } from './dbError';
 import { getDeliveryTimestamp } from './deliveryTime';
 import type { FormulaFinalizationUpdate, FormulaPaymentUpdate } from '../src/types';
@@ -540,6 +541,7 @@ export class Db {
   }
 
   async deleteInsumo(id: number, adminCreds?: { username: string; password: string }, sessionToken?: string) {
+    const inUseError = 'Este insumo está vinculado a uma fórmula ou a um modelo salvo e não pode ser excluído.';
     try {
       const adminCheck = await this.checkAdminAccess(adminCreds, sessionToken);
       if (!adminCheck.success) return { success: false, error: adminCheck.error };
@@ -547,16 +549,22 @@ export class Db {
       const inUse = await this.q<any[]>('SELECT 1 FROM formula_items WHERE insumo_id=? LIMIT 1', [id]);
       const inSaved = await this.q<any[]>('SELECT 1 FROM saved_formula_items WHERE insumo_id=? LIMIT 1', [id]);
       if (inUse.length > 0 || inSaved.length > 0) {
-        return { success: false, error: 'Insumo em uso por fórmulas cadastradas. Não é possível excluir.' };
+        return { success: false, error: inUseError };
       }
       const target = await this.q<any[]>('SELECT name FROM insumos WHERE id = ?', [id]);
-      await this.q('DELETE FROM insumos WHERE id=?', [id]);
+      const result = await this.q<ResultSetHeader>('DELETE FROM insumos WHERE id=?', [id]);
+      if (result.affectedRows === 0) {
+        return { success: false, error: 'Este insumo já foi removido. Atualize a lista de insumos.' };
+      }
       const actor = adminCheck.user
         ? { id: adminCheck.user.id, name: adminCheck.user.name }
         : (adminCreds?.username ?? 'Configuração');
       await this.logAction(actor, 'delete', 'insumos', id, `Insumo excluído: ${target[0]?.name ?? id}.`);
       return { success: true };
     } catch (e) {
+      if (e instanceof Error && 'code' in e && e.code === 'ER_ROW_IS_REFERENCED_2') {
+        return { success: false, error: inUseError };
+      }
       return { success: false, error: friendlyError(e) };
     }
   }
