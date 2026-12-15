@@ -2,18 +2,26 @@ import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle, Trash2, Search, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { db } from '../services/lanDatabase';
-import { Insumo } from '../types';
+import { Formula, Insumo } from '../types';
 import { stripDiacritics } from '../utils/format';
 import { useData } from '../hooks/useData';
 import { useFormDraft } from '../context/FormDraftContext';
 import { LoadingState, ErrorState } from './Feedback';
 import { HighlightMatch } from './HighlightMatch';
-import { AdminAuthModal } from './AdminAuthModal';
+import { InsumoDeleteModal } from './InsumoDeleteModal';
 import { ConfirmModal } from './ConfirmModal';
 import { GRADIENTS } from '../../config/branding';
 import { useAuth } from '../context/AuthContext';
 
-export function InsumoManager({ compact = false, onCreated, initialName }: { compact?: boolean; onCreated?: (m: Insumo) => void; initialName?: string } = {}) {
+interface InsumoManagerProps {
+  compact?: boolean;
+  onCreated?: (insumo: Insumo) => void;
+  initialName?: string;
+  onOpenFormula?: (formula: Formula) => void;
+  onOpenSavedFormula?: (id: number) => void;
+}
+
+export function InsumoManager({ compact = false, onCreated, initialName, onOpenFormula, onOpenSavedFormula }: InsumoManagerProps = {}) {
   const { data: insumos, loading, error, reload } = useData(() => db.insumos.list());
   const { sessionToken } = useAuth();
   const [name, setName] = useState((initialName ?? '').toUpperCase());
@@ -25,7 +33,7 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
   const [tab, setTab] = useState<'list' | 'create'>('list');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<{ key: 'name' | 'created_at'; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' });
-  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Insumo | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingName, setPendingName] = useState<string | null>(null);
@@ -91,14 +99,14 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
     } finally { setSaving(false); }
   };
 
-  const handleDelete = (id: number) => {
+  const handleDelete = (insumo: Insumo) => {
     setDeleteSuccess(false);
-    setPendingDeleteId(id);
+    setPendingDelete(insumo);
   };
 
   const handleDeleteConfirm = async (adminCreds?: { username: string; password: string }) => {
-    if (pendingDeleteId === null) return;
-    const result = await db.insumos.remove(pendingDeleteId, adminCreds, sessionToken ?? undefined);
+    if (!pendingDelete) return;
+    const result = await db.insumos.remove(pendingDelete.id, adminCreds, sessionToken ?? undefined);
     if (!result?.success) throw new Error(result?.error ?? 'Erro ao excluir o insumo.');
     setDeleteSuccess(true);
     void reload().catch(() => { /* A falha de carregamento já aparece na lista. */ });
@@ -282,7 +290,7 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
                             ) : (
                               <>
                                 <button onClick={() => { setRowDraft(m.name); setEditingRow(m.id); setFormError(''); }} className="text-zinc-400 hover:text-blue-700 text-sm transition-colors">Editar</button>
-                                <button onClick={() => handleDelete(m.id)} aria-label={`Excluir insumo ${m.name}`} className="text-zinc-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                                <button onClick={() => handleDelete(m)} aria-label={`Excluir insumo ${m.name}`} className="text-zinc-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
                               </>
                             )}
                           </td>
@@ -298,13 +306,16 @@ export function InsumoManager({ compact = false, onCreated, initialName }: { com
           </div>
         )}
       </div>
-      <AdminAuthModal
-        isOpen={pendingDeleteId !== null}
-        onClose={() => setPendingDeleteId(null)}
-        onConfirm={handleDeleteConfirm}
-        title="Excluir insumo"
-        message="Esta ação não pode ser desfeita. O insumo será removido permanentemente."
-      />
+      {pendingDelete && (
+        <InsumoDeleteModal
+          insumo={pendingDelete}
+          sessionToken={sessionToken ?? ''}
+          onClose={() => setPendingDelete(null)}
+          onConfirm={handleDeleteConfirm}
+          onOpenFormula={onOpenFormula}
+          onOpenSavedFormula={onOpenSavedFormula}
+        />
+      )}
       <ConfirmModal
         isOpen={confirmOpen}
         onClose={() => { setConfirmOpen(false); setPendingName(null); }}

@@ -100,13 +100,14 @@ ipcMain.handle('customers:delete', async (_, id, adminCreds, sessionToken) => { 
 // ─── Insumos ─────────────────────────────────────────────────────────────────
 
 ipcMain.handle('insumos:list',   ()        => db.listInsumos());
+ipcMain.handle('insumos:usage', (_, id: number, sessionToken: string) => db.getInsumoUsage(id, sessionToken));
 ipcMain.handle('insumos:add',    async (_, name, sessionToken) => { const r = await db.addInsumo(name, sessionToken); if (r?.success) notifyDataChanged(); return r; });
 ipcMain.handle('insumos:update', async (_, id, name, sessionToken) => { const r = await db.updateInsumo(id, name, sessionToken); if (r?.success) notifyDataChanged(); return r; });
 ipcMain.handle('insumos:delete', async (_, id, adminCreds, sessionToken) => { const r = await db.deleteInsumo(id, adminCreds, sessionToken); if (r?.success) notifyDataChanged(); return r; });
 
 // ─── Fórmulas ────────────────────────────────────────────────────────────────
 
-ipcMain.handle('formulas:list',          ()              => db.listFormulas());
+ipcMain.handle('formulas:list',          (_, id?: number) => db.listFormulas(id));
 ipcMain.handle('formulas:add',           async (_, f, sessionToken)          => { const r = await db.addFormula(f, sessionToken); notifyDataChanged(); return r; });
 ipcMain.handle('formulas:update',        async (_, id, f, sessionToken)      => { const r = await db.updateFormula(id, f, sessionToken); notifyDataChanged(); return r; });
 ipcMain.handle('formulas:update-status', async (_, id, status, sessionToken) => { const r = await db.updateFormulaStatus(id, status, sessionToken); notifyDataChanged(); return r; });

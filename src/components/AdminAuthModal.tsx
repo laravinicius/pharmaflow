@@ -9,9 +9,11 @@ interface AdminAuthModalProps {
   onConfirm: (adminCreds?: { username: string; password: string }, sessionToken?: string) => Promise<void>;
   title?: string;
   message?: string;
+  details?: React.ReactNode;
+  showConfirmation?: boolean;
 }
 
-export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmação de exclusão', message = 'Esta ação requer credenciais de um perfil Farmacêutico, Gerente ou Administrador.' }: AdminAuthModalProps) {
+export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmação de exclusão', message = 'Esta ação requer credenciais de um perfil Farmacêutico, Gerente ou Administrador.', details, showConfirmation = true }: AdminAuthModalProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -30,7 +32,7 @@ export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmaç
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || !showConfirmation) return;
     if (!username.trim() || !password.trim()) {
       setError('Informe usuário e senha.');
       return;
@@ -53,7 +55,7 @@ export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmaç
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={handleCancel}
       onKeyDown={e => { if (e.key === 'Escape') handleCancel(); }}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6" onClick={e => e.stopPropagation()} onKeyDown={handleDialogArrowNavigation} role="dialog" aria-modal="true">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-6" onClick={e => e.stopPropagation()} onKeyDown={handleDialogArrowNavigation} role="dialog" aria-modal="true" aria-label={title}>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
@@ -69,6 +71,12 @@ export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmaç
           </button>
         </div>
 
+        {details}
+        {!showConfirmation ? (
+          <button type="button" autoFocus onClick={handleCancel} disabled={loading} className="w-full py-2.5 rounded-xl border border-zinc-300 font-semibold text-sm text-zinc-700 hover:bg-zinc-50 transition-colors disabled:opacity-50">
+            Fechar janela
+          </button>
+        ) : <>
         <p className="text-xs text-zinc-500 mb-4">Informe usuário e senha de um perfil Farmacêutico, Gerente ou Administrador para confirmar a exclusão.</p>
 
         <form onSubmit={handleSubmit} autoComplete="off" className="space-y-3">
@@ -125,6 +133,7 @@ export function AdminAuthModal({ isOpen, onClose, onConfirm, title = 'Confirmaç
             </button>
           </div>
         </form>
+        </>}
       </div>
     </div>
   );

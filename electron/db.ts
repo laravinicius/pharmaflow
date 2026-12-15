@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import type { ResultSetHeader } from 'mysql2/promise';
 import { formatDbError, isUnsupportedAuthPluginError } from './dbError';
 import { getDeliveryTimestamp } from './deliveryTime';
-import type { FormulaFinalizationUpdate, FormulaPaymentUpdate } from '../src/types';
+import { canViewSavedFormulas, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult } from '../src/types';
 
 interface AdminVerifyResult {
   success: boolean;
@@ -518,6 +518,34 @@ export class Db {
     return this.q('SELECT id, name, created_at FROM insumos ORDER BY name');
   }
 
+  async getInsumoUsage(id: number, sessionToken: string): Promise<InsumoUsageResult> {
+    const session = await this.getSessionUser(sessionToken);
+    if (!session.user) return { success: false, error: session.error ?? 'Sessão inválida ou expirada.' };
+
+    try {
+      const formulas = await this.q<InsumoUsage['formulas']>(`
+        SELECT f.id, c.name AS customer_name, f.budget_number, f.status, f.delivery_status
+        FROM formulas f JOIN customers c ON c.id = f.customer_id
+        WHERE EXISTS (SELECT 1 FROM formula_items fi WHERE fi.formula_id = f.id AND fi.insumo_id = ?)
+        ORDER BY f.created_at DESC, f.id DESC`, [id]);
+
+      if (canViewSavedFormulas(session.user.role)) {
+        const savedFormulas = await this.q<InsumoUsage['savedFormulas']>(`
+          SELECT sf.id, sf.name, sf.budget_number FROM saved_formulas sf
+          WHERE EXISTS (SELECT 1 FROM saved_formula_items sfi WHERE sfi.saved_formula_id = sf.id AND sfi.insumo_id = ?)
+          ORDER BY sf.name`, [id]);
+        return { success: true, usage: { formulas, savedFormulas, hasRestrictedSavedFormulas: false } };
+      }
+
+      const savedItems = await this.q<{ found: number }[]>(
+        'SELECT 1 AS found FROM saved_formula_items WHERE insumo_id = ? LIMIT 1', [id]
+      );
+      return { success: true, usage: { formulas, savedFormulas: [], hasRestrictedSavedFormulas: savedItems.length > 0 } };
+    } catch (error) {
+      return { success: false, error: friendlyError(error) };
+    }
+  }
+
   async addInsumo(name: string, sessionToken?: string) {
     try {
       const r: any = await this.q('INSERT INTO insumos (name) VALUES (?)', [name]);
@@ -571,7 +599,7 @@ export class Db {
 
   // ── Fórmulas ──────────────────────────────────────────────────────────────────
 
-  async listFormulas() {
+  async listFormulas(id?: number) {
     const formulas = await this.q<any[]>(`
       SELECT f.id, f.customer_id, c.name AS customer_name,
              r.name AS responsible_name,
@@ -586,8 +614,9 @@ export class Db {
              f.cancel_reason, f.status, f.created_at
       FROM formulas f JOIN customers c ON f.customer_id = c.id
       LEFT JOIN customers r ON r.id = c.responsible_id
+      ${id === undefined ? '' : 'WHERE f.id = ?'}
       ORDER BY f.created_at DESC
-    `);
+    `, id === undefined ? [] : [id]);
 
     if (formulas.length === 0) return formulas;
 

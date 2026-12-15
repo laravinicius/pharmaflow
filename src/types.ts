@@ -41,3 +41,13 @@ export interface Formula {
 }
 export interface SavedFormulaItem { insumo_id: number; insumo_name?: string; quantity: number; unit?: string }
 export interface SavedFormula { id: number; name: string; created_by_name: string | null; budget_number?: string; created_at?: string; items: SavedFormulaItem[]; budget_items?: BudgetItem[] }
+
+export const canViewSavedFormulas = (role?: string) => role === 'pharmacist' || role === 'manager' || role === 'admin';
+
+export interface InsumoUsage {
+  formulas: Pick<Formula, 'id' | 'customer_name' | 'budget_number' | 'status' | 'delivery_status'>[];
+  savedFormulas: Pick<SavedFormula, 'id' | 'name' | 'budget_number'>[];
+  hasRestrictedSavedFormulas: boolean;
+}
+
+export type InsumoUsageResult = { success: true; usage: InsumoUsage } | { success: false; error: string };

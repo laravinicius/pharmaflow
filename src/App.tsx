@@ -8,7 +8,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { db } from './services/lanDatabase';
 import { TitleBar } from './components/TitleBar';
-import { User, Formula, USER_ROLE_LABELS } from './types';
+import { User, Formula, USER_ROLE_LABELS, canViewSavedFormulas } from './types';
 import { BrandLogo } from './components/Logo';
 import { BRAND, COLORS, GRADIENTS } from '../config/branding';
 import { NavItem } from './components/NavItem';
@@ -26,6 +26,12 @@ import { AdminAuthModal } from './components/AdminAuthModal';
 import { handleDialogArrowNavigation, handleEnterAsTab } from './utils/enterNavigation';
 
 const INACTIVITY_TIMEOUT_MINUTES = 15;
+const formulaDetailTab = {
+  pending: 'formulaDetail',
+  confirmed: 'confirmedDetail',
+  delivered: 'historyDetail',
+  cancelled: 'cancelledDetail',
+} as const satisfies Record<Formula['status'], string>;
 
 interface HeartbeatMetrics {
   callCount: number;
@@ -271,6 +277,7 @@ function AppInner() {
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'info' } | null>(null);
   const [templateFormula, setTemplateFormula] = useState<Formula | null>(null);
   const [viewingFormula, setViewingFormula] = useState<Formula | null>(null);
+  const [linkedSavedFormulaId, setLinkedSavedFormulaId] = useState<number>();
   const [listOrigin, setListOrigin] = useState<FormulaListReturn | null>(null);
   const [listReturn, setListReturn] = useState<FormulaListReturn | null>(null);
   const [partialPaymentAmounts, setPartialPaymentAmounts] = useState<Record<number, string>>({});
@@ -280,10 +287,10 @@ function AppInner() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitContext, setExitContext] = useState<'window-close' | 'logout' | null>(null);
   const [fontScale, setFontScale] = useState(() => Number(localStorage.getItem('pharmaflow.fontScale')) || 1);
-  const canViewSavedFormulas = user?.role === 'pharmacist' || user?.role === 'admin' || user?.role === 'manager';
+  const canSeeSavedFormulas = canViewSavedFormulas(user?.role);
 
-  const openFormula = (formula: Formula, view: FormulaListView, detail: 'formulaDetail' | 'confirmedDetail' | 'historyDetail' | 'cancelledDetail') => {
-    setListOrigin({ formulaId: formula.id, view });
+  const openFormula = (formula: Formula, view: FormulaListView | null, detail = formulaDetailTab[formula.status]) => {
+    setListOrigin(view ? { formulaId: formula.id, view } : null);
     setListReturn(null);
     setViewingFormula(formula);
     setActiveTab(detail);
@@ -295,16 +302,16 @@ function AppInner() {
     setViewingFormula(null);
     setTemplateFormula(null);
     setAutoUnlockFormula(false);
-    setActiveTab(tab);
+    setActiveTab(listOrigin ? tab : 'insumos');
   };
 
   const returnForList = (screenKey: string) => listReturn?.view.screenKey === screenKey ? listReturn : null;
 
   useEffect(() => {
-    if (!canViewSavedFormulas && activeTab === 'savedFormulas') {
+    if (!canSeeSavedFormulas && activeTab === 'savedFormulas') {
       setActiveTab('dashboard');
     }
-  }, [activeTab, canViewSavedFormulas]);
+  }, [activeTab, canSeeSavedFormulas]);
 
   const isTabActive = useCallback((tab: string) => {
     if (activeTab === tab) return true;
@@ -695,7 +702,7 @@ function AppInner() {
                 </button>
                 {managementMenuOpen && <div className={`${isSidebarOpen ? 'pl-3 ' : ''}space-y-1`}>
                   <NavItem icon={<Users />} label="Clientes" active={isTabActive('customers')} onClick={() => setActiveTab('customers')} collapsed={!isSidebarOpen} />
-                  {canViewSavedFormulas && <NavItem icon={<Bookmark />} label="Minhas Fórmulas" active={isTabActive('savedFormulas')} onClick={() => setActiveTab('savedFormulas')} collapsed={!isSidebarOpen} />}
+                  {canSeeSavedFormulas && <NavItem icon={<Bookmark />} label="Minhas Fórmulas" active={isTabActive('savedFormulas')} onClick={() => { setLinkedSavedFormulaId(undefined); setActiveTab('savedFormulas'); }} collapsed={!isSidebarOpen} />}
                 </div>}
               </>
             )}
@@ -791,8 +798,14 @@ function AppInner() {
               {activeTab === 'cancelled' && <FormulaList screenKey="cancelled" variant="pending" title="Fórmulas Canceladas" subtitle="Fórmulas canceladas com justificativa registrada" statuses={['cancelled']} returnTo={returnForList('cancelled')} onReturnRestored={() => setListReturn(null)} onSelect={(f, view) => openFormula(f, view, 'cancelledDetail')} />}
               {activeTab === 'cancelledDetail' && viewingFormula && <RecipeForm user={user} formula={viewingFormula} readOnly partialPaymentAmount={partialPaymentAmounts[viewingFormula.id] ?? ''} onPartialPaymentAmountChange={value => setPartialPaymentAmounts(current => value ? { ...current, [viewingFormula.id]: value } : Object.fromEntries(Object.entries(current).filter(([id]) => Number(id) !== viewingFormula.id)))} onBack={() => backToFormulaList('cancelled')} onComplete={() => { setViewingFormula(null); setActiveTab('cancelled'); }} />}
               {activeTab === 'customers' && <CustomerManager />}
-              {activeTab === 'insumos' && <InsumoManager />}
-              {activeTab === 'savedFormulas' && canViewSavedFormulas && <SavedFormulaManager />}
+              {activeTab === 'insumos' && <InsumoManager
+                onOpenFormula={formula => { setAutoUnlockFormula(false); openFormula(formula, null); }}
+                onOpenSavedFormula={canSeeSavedFormulas ? id => { setLinkedSavedFormulaId(id); setActiveTab('savedFormulas'); } : undefined}
+              />}
+              {activeTab === 'savedFormulas' && canSeeSavedFormulas && <SavedFormulaManager
+                linkedFormulaId={linkedSavedFormulaId}
+                onBackToInsumos={() => { setLinkedSavedFormulaId(undefined); setActiveTab('insumos'); }}
+              />}
             </AnimatePresence>
           </div>
         </main>

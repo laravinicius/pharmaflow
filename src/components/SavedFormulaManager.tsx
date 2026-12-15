@@ -15,7 +15,7 @@ import { COLORS, GRADIENTS } from '../../config/branding';
 import { UnitCycle, INGREDIENT_UNITS, BUDGET_UNITS } from './UnitCycle';
 import { useAuth } from '../context/AuthContext';
 
-export function SavedFormulaManager() {
+export function SavedFormulaManager({ linkedFormulaId, onBackToInsumos }: { linkedFormulaId?: number; onBackToInsumos?: () => void } = {}) {
   const { data: formulas, loading, error, reload } = useData(() => db.savedFormulas.list());
   const { data: insumos, reload: reloadInsumos } = useData(() => db.insumos.list());
   const { sessionToken } = useAuth();
@@ -66,7 +66,7 @@ export function SavedFormulaManager() {
     if (draft.budgetNumber) setBudgetNumber(draft.budgetNumber);
     if (draft.items?.length) setItems(draft.items);
     if (draft.budgetItems?.length) setBudgetItems(draft.budgetItems);
-    if (draft.tab) setTab(draft.tab);
+    if (draft.tab && linkedFormulaId === undefined) setTab(draft.tab);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -519,6 +519,7 @@ export function SavedFormulaManager() {
   const list = useMemo(() => {
     return allFormulas
       .filter(f => {
+        if (linkedFormulaId !== undefined && f.id !== linkedFormulaId) return false;
         if (!q) return true;
         return stripDiacritics((f.name ?? '').toLowerCase()).includes(q)
           || stripDiacritics((f.created_by_name ?? '').toLowerCase()).includes(q);
@@ -540,10 +541,13 @@ export function SavedFormulaManager() {
         const bv = String(b[sort.key] ?? '').toLowerCase();
         return av.localeCompare(bv) * dir;
       });
-  }, [allFormulas, q, sort]);
+  }, [allFormulas, linkedFormulaId, q, sort]);
 
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="space-y-6">
+      {linkedFormulaId !== undefined && (
+        <button type="button" onClick={onBackToInsumos} className="text-sm font-semibold text-[#243465] underline underline-offset-2 hover:text-[#C5243E]">Voltar aos insumos</button>
+      )}
       <div>
         <h2 className="text-3xl font-bold text-zinc-900">Minhas Fórmulas</h2>
         <p className="text-zinc-500">Gerencie as fórmulas prontas da farmácia.</p>

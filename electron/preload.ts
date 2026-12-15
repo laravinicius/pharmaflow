@@ -32,12 +32,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Insumos
   listInsumos:   ()           => ipcRenderer.invoke('insumos:list'),
+  getInsumoUsage: (id: number, sessionToken: string) => ipcRenderer.invoke('insumos:usage', id, sessionToken),
   addInsumo:     (name: string, sessionToken?: string) => ipcRenderer.invoke('insumos:add', name, sessionToken),
   updateInsumo:  (id: number, name: string, sessionToken?: string) => ipcRenderer.invoke('insumos:update', id, name, sessionToken),
   deleteInsumo:  (id: number, adminCreds?: { username: string; password: string }, sessionToken?: string) => ipcRenderer.invoke('insumos:delete', id, adminCreds, sessionToken),
 
   // Fórmulas
-  listFormulas:         ()                        => ipcRenderer.invoke('formulas:list'),
+  listFormulas:         (id?: number)              => ipcRenderer.invoke('formulas:list', id),
   addFormula:           (f: any, sessionToken?: string)                  => ipcRenderer.invoke('formulas:add', f, sessionToken),
   updateFormula:        (id: number, f: any, sessionToken?: string)      => ipcRenderer.invoke('formulas:update', id, f, sessionToken),
   updateFormulaStatus:  (id: number, s: string, sessionToken?: string)   => ipcRenderer.invoke('formulas:update-status', id, s, sessionToken),
