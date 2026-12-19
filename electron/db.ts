@@ -31,6 +31,11 @@ const deliveredAtUpdate = `delivered_at=CASE WHEN ?='entregue'
   THEN CASE WHEN delivery_status='entregue' THEN delivered_at ELSE ? END
   ELSE NULL END`;
 
+const updateDeliveryStatusSql = `UPDATE formulas
+  SET ${deliveredAtUpdate}, delivery_status=?,
+      status=CASE WHEN ?='entregue' THEN 'delivered' WHEN status='delivered' THEN 'confirmed' ELSE status END
+  WHERE id=? AND status<>'cancelled'`;
+
 interface SqlMetrics {
   queryCount: number;
   totalDurationMs: number;
@@ -748,12 +753,14 @@ export class Db {
       }
 
       if (isConfirmed && status === 'cancelled') {
-        if (current.delivery_status && current.delivery_status !== 'em_producao') {
-          throw new Error('A fórmula já saiu da produção. Volte à lista de confirmadas.');
+        if (!['em_producao', 'aguardando_retirada'].includes(current.delivery_status || 'em_producao')) {
+          throw new Error('A fórmula mudou de andamento. Volte à lista e abra a fórmula novamente.');
         }
+        const reason = formula.cancel_reason?.trim();
+        if (!reason) throw new Error('Informe a justificativa do cancelamento.');
         // O cancelamento registra a justificativa sem aplicar alterações pendentes no formulário.
         await conn.query('UPDATE formulas SET status=?, cancel_reason=? WHERE id=?',
-          [status, formula.cancel_reason ?? null, id]);
+          [status, reason, id]);
       } else {
         validateSelectedBudget(formula.budget_items);
         let customerPhone = current.customer_phone;
@@ -814,10 +821,13 @@ export class Db {
   }
 
   async updateFormulaDeliveryStatus(id: number, deliveryStatus: string, sessionToken?: string) {
-    await this.q(
-      `UPDATE formulas SET ${deliveredAtUpdate}, delivery_status=?, status=CASE WHEN ?='entregue' THEN 'delivered' WHEN status='delivered' THEN 'confirmed' ELSE status END WHERE id=?`,
+    const result = await this.q<ResultSetHeader>(
+      updateDeliveryStatusSql,
       [deliveryStatus, getDeliveryTimestamp(), deliveryStatus, deliveryStatus, id]
     );
+    if (result.affectedRows === 0) {
+      throw new Error('A fórmula foi cancelada ou removida. Atualize a lista.');
+    }
     const actor = await this.resolveActor(sessionToken);
     await this.logAction(actor, 'update_delivery_status', 'formulas', id, `Andamento da fórmula ${id} alterado para ${deliveryStatus}.`);
     return { success: true };
@@ -970,8 +980,10 @@ export class Db {
     const actor = await this.resolveActor(sessionToken);
     const deliveredAt = getDeliveryTimestamp();
     for (const id of ids) {
-      await this.q(`UPDATE formulas SET ${deliveredAtUpdate}, delivery_status=?, status=CASE WHEN ?='entregue' THEN 'delivered' WHEN status='delivered' THEN 'confirmed' ELSE status END WHERE id=?`, [deliveryStatus, deliveredAt, deliveryStatus, deliveryStatus, id]);
-      await this.logAction(actor, 'update_delivery_status', 'formulas', id, `Andamento da fórmula ${id} alterado para ${deliveryStatus}.`);
+      const result = await this.q<ResultSetHeader>(updateDeliveryStatusSql, [deliveryStatus, deliveredAt, deliveryStatus, deliveryStatus, id]);
+      if (result.affectedRows > 0) {
+        await this.logAction(actor, 'update_delivery_status', 'formulas', id, `Andamento da fórmula ${id} alterado para ${deliveryStatus}.`);
+      }
     }
     return { success: true };
   }

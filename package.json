@@ -1,7 +1,7 @@
 {
   "name": "pharmaflow",
   "private": true,
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "Aplicativo de gerenciamento de fórmulas farmacêuticas.",
   "author": "Vinicius Lara",
   "type": "module",

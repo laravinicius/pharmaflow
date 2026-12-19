@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS formulas (
   payment_method  VARCHAR(20)  NULL,
   delivery_status VARCHAR(20)  NOT NULL DEFAULT '' COMMENT 'Andamento: em_producao (padrão ao confirmar), aguardando_retirada, entregue',
   manager_verified TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Verificação visual do Histórico pelo Gerente',
-  cancel_reason   TEXT         NULL,
+  cancel_reason   TEXT         NULL COMMENT 'Justificativa ao cancelar fórmula pendente, em produção ou aguardando retirada',
   status          ENUM('pending','confirmed','cancelled','delivered') NOT NULL DEFAULT 'pending',
   created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

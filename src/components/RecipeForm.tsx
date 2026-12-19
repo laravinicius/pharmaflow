@@ -203,6 +203,8 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
   const canEditFields = !locked && !readOnly && !saving;
   const canEditFinalization = !saving && (canEditFields || (!!formula && formula.status !== 'cancelled'));
   const canEditCustomer = canEditFields && !confirmed;
+  const canCancelFormula = !!formula && !readOnly && (formula.status === 'pending' ||
+    (formula.status === 'confirmed' && ['em_producao', 'aguardando_retirada'].includes(formula.delivery_status || 'em_producao')));
   const mq = stripDiacritics(insumoQuery.trim().toLowerCase());
   const filteredInsumos = mq
     ? allInsumos
@@ -529,7 +531,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
   };
 
   const handleCancelFormula = async () => {
-    if (!formula || !cancelReason.trim()) return;
+    if (!formula || !canCancelFormula || saving || !cancelReason.trim()) return;
     setSaving(true);
     try {
       await db.formulas.update(formula.id, {
@@ -621,7 +623,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
           <p className="text-zinc-500 text-sm">Funcionário: <strong>{formula ? (formula.created_by_name || 'Não identificado') : user.name}</strong></p>
         </div>
         <div className="flex items-center gap-3">
-          {formula && !readOnly && (formula.status === 'pending' || (formula.status === 'confirmed' && (formula.delivery_status ?? 'em_producao') === 'em_producao')) && (
+          {canCancelFormula && (
             <button type="button" disabled={saving} onClick={() => setShowCancelModal(true)}
               className="flex items-center gap-1.5 text-sm font-bold px-4 py-2 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed">
               <X className="w-3.5 h-3.5" /> Cancelar fórmula
