@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AuditLogFilters } from '../src/types';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // Controles da janela em tela cheia
@@ -56,7 +57,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   deleteSavedFormula:  (id: number, adminCreds?: { username: string; password: string }, sessionToken?: string) => ipcRenderer.invoke('savedFormulas:delete', id, adminCreds, sessionToken),
 
   // Logs de auditoria
-  listLogs: (filters?: any) => ipcRenderer.invoke('logs:list', filters),
+  listLogs: (filters?: AuditLogFilters) => ipcRenderer.invoke('logs:list', filters),
   showMessageBox: (options: { type?: 'none' | 'info' | 'error' | 'question' | 'warning'; title?: string; message: string }) =>
     ipcRenderer.invoke('app:show-message-box', options),
   openWhatsApp: (url: string) => ipcRenderer.invoke('app:open-whatsapp', url),

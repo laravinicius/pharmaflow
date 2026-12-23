@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../services/lanDatabase';
 
 interface PerfMetrics {
@@ -43,20 +43,19 @@ interface ResourceState<T> {
   inFlightPromise: Promise<T> | null;
   pollingTimer: ReturnType<typeof setInterval> | null;
   listenerCleanup: (() => void) | null;
-  lastFetcher: (() => Promise<T>) | null;
 }
 
-const resourceRegistry = new Map<string, ResourceState<any>>();
+const resourceRegistry = new Map<string | symbol, ResourceState<any>>();
 let subscriberIdCounter = 0;
 
-function getResourceKey(fetcher: () => Promise<any>): string {
+function getResourceKey(fetcher: () => Promise<any>): string | symbol {
   const str = fetcher.toString();
   const match = str.match(/db\.(\w+)\.list\(\)/);
   if (match) return match[1];
-  return `unknown_${Math.random().toString(36).slice(2, 9)}`;
+  return Symbol();
 }
 
-function getOrCreateResource<T>(key: string, fetcher: () => Promise<T>): ResourceState<T> {
+function getOrCreateResource<T>(key: string | symbol): ResourceState<T> {
   let resource = resourceRegistry.get(key) as ResourceState<T> | undefined;
   if (!resource) {
     resource = {
@@ -67,7 +66,6 @@ function getOrCreateResource<T>(key: string, fetcher: () => Promise<T>): Resourc
       inFlightPromise: null,
       pollingTimer: null,
       listenerCleanup: null,
-      lastFetcher: fetcher,
     };
     resourceRegistry.set(key, resource);
   }
@@ -77,7 +75,7 @@ function getOrCreateResource<T>(key: string, fetcher: () => Promise<T>): Resourc
 function startPolling<T>(resource: ResourceState<T>, fetcher: () => Promise<T>): void {
   if (resource.pollingTimer) return;
   resource.pollingTimer = setInterval(() => {
-    triggerLoad(resource, fetcher, true);
+    void triggerLoad(resource, fetcher, true).catch(() => {});
   }, 10_000);
 }
 
@@ -91,7 +89,7 @@ function stopPolling(resource: ResourceState<any>): void {
 function startListener<T>(resource: ResourceState<T>, fetcher: () => Promise<T>): void {
   if (resource.listenerCleanup) return;
   resource.listenerCleanup = db.data.onChanged(() => {
-    triggerLoad(resource, fetcher, true);
+    void triggerLoad(resource, fetcher, true).catch(() => {});
   });
 }
 
@@ -169,26 +167,21 @@ interface Subscriber {
 
 const subscriberMap = new Map<number, Subscriber>();
 
-export function useData<T>(fetcher: () => Promise<T>, deps: any[] = []) {
+export function useData<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   const [, setTick] = useState(0);
-  const subscriberIdRef = useRef(0);
-  const resourceKeyRef = useRef('');
+  // Cada conjunto de filtros tem sua própria consulta e resposta em andamento.
+  const key = useMemo(() => deps.length > 0 ? Symbol() : getResourceKey(fetcher), deps);
   const fetcherRef = useRef(fetcher);
-  const depsRef = useRef(deps);
 
   fetcherRef.current = fetcher;
-  depsRef.current = deps;
 
   const forceUpdate = useCallback(() => {
     setTick(t => t + 1);
   }, []);
 
   useEffect(() => {
-    const key = getResourceKey(fetcher);
-    resourceKeyRef.current = key;
-    const resource = getOrCreateResource(key, fetcher);
+    const resource = getOrCreateResource<T>(key);
     const id = ++subscriberIdCounter;
-    subscriberIdRef.current = id;
 
     resource.subscribers.add(id);
     subscriberMap.set(id, { forceUpdate });
@@ -200,10 +193,8 @@ export function useData<T>(fetcher: () => Promise<T>, deps: any[] = []) {
       startPolling(resource, fetcher);
     }
 
-    if (resource.inFlightPromise) {
-      resource.inFlightPromise.finally(() => forceUpdate());
-    } else if (resource.data === null && resource.error === null) {
-      triggerLoad(resource, fetcher, false);
+    if (!resource.inFlightPromise && resource.data === null && resource.error === null) {
+      void triggerLoad(resource, fetcher, false).catch(() => {});
     }
 
     return () => {
@@ -216,28 +207,15 @@ export function useData<T>(fetcher: () => Promise<T>, deps: any[] = []) {
         resourceRegistry.delete(key);
       }
     };
-  }, [forceUpdate]);
+  }, [key, forceUpdate]);
 
   const load = useCallback(async (silent = false) => {
-    const key = resourceKeyRef.current;
     const resource = resourceRegistry.get(key) as ResourceState<T> | undefined;
     if (!resource) return;
 
-    const currentFetcher = fetcherRef.current;
-    resource.lastFetcher = currentFetcher;
-    await triggerLoad(resource, currentFetcher, silent);
-  }, []);
+    await triggerLoad(resource, fetcherRef.current, silent);
+  }, [key]);
 
-  useEffect(() => {
-    const key = resourceKeyRef.current;
-    const resource = resourceRegistry.get(key) as ResourceState<T> | undefined;
-    if (resource && resource.lastFetcher !== fetcherRef.current) {
-      resource.lastFetcher = fetcherRef.current;
-      triggerLoad(resource, fetcherRef.current, false);
-    }
-  }, deps);
-
-  const key = resourceKeyRef.current;
   const resource = resourceRegistry.get(key) as ResourceState<T> | undefined;
 
   if (!resource) {

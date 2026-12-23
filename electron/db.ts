@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import type { ResultSetHeader } from 'mysql2/promise';
 import { formatDbError, isUnsupportedAuthPluginError } from './dbError';
 import { getDeliveryTimestamp } from './deliveryTime';
-import { canViewSavedFormulas, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult } from '../src/types';
+import { canViewSavedFormulas, type AuditLogFilters, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult } from '../src/types';
 
 interface AdminVerifyResult {
   success: boolean;
@@ -201,16 +201,24 @@ export class Db {
     } catch { /* log de auditoria falho não pode quebrar a ação */ }
   }
 
-  async listLogs(filters: {
-    userId?: number; action?: string; entity?: string;
-    from?: string; to?: string; search?: string;
-    page?: number; pageSize?: number;
-  } = {}): Promise<{ rows: any[]; total: number }> {
+  async listLogs(filters: AuditLogFilters = {}): Promise<{ rows: any[]; total: number }> {
     const where: string[] = [];
     const params: any[] = [];
-    if (filters.userId) { where.push('user_id = ?'); params.push(filters.userId); }
+    if (filters.userId === 0) {
+      where.push('user_id IS NULL', 'user_name = ?');
+      params.push('Configuração');
+    } else if (filters.userId) {
+      where.push('user_id = ?');
+      params.push(filters.userId);
+    }
     if (filters.action) { where.push('action = ?'); params.push(filters.action); }
-    if (filters.entity) { where.push('entity = ?'); params.push(filters.entity); }
+    if (filters.formulaId !== undefined) {
+      where.push("entity = 'formulas'", 'entity_id = ?');
+      params.push(filters.formulaId);
+    } else if (filters.entity) {
+      where.push('entity = ?');
+      params.push(filters.entity);
+    }
     if (filters.from) { where.push('DATE(created_at) >= ?'); params.push(filters.from); }
     if (filters.to) { where.push('DATE(created_at) <= ?'); params.push(filters.to); }
     if (filters.search && filters.search.trim() !== '') {

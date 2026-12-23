@@ -24,6 +24,16 @@ const ENTITY_OPTIONS = [
 ];
 
 const PAGE_SIZE = 50;
+const INITIAL_FILTERS = {
+  userId: '' as number | '',
+  action: '',
+  entity: '',
+  formulaNumber: '',
+  from: '',
+  to: '',
+  search: '',
+  page: 1,
+};
 
 const actionLabel = (a: string) => ACTION_OPTIONS.find(o => o.value === a)?.label ?? a;
 const entityLabel = (e: string) => ENTITY_OPTIONS.find(o => o.value === e)?.label ?? e;
@@ -51,20 +61,14 @@ const formatLogDate = (ts: string) => {
 
 export function AuditLogs() {
   const { data: users } = useData(() => db.users.list());
-  const [filters, setFilters] = useState<{
-    userId?: number | '';
-    action?: string;
-    entity?: string;
-    from?: string;
-    to?: string;
-    search?: string;
-    page: number;
-  }>({ userId: '', action: '', entity: '', from: '', to: '', search: '', page: 1 });
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const hasFormulaNumber = filters.formulaNumber !== '';
 
   const payload = {
-    userId: filters.userId === '' ? undefined : Number(filters.userId),
+    userId: filters.userId === '' ? undefined : filters.userId,
     action: filters.action || undefined,
-    entity: filters.entity || undefined,
+    entity: hasFormulaNumber ? undefined : filters.entity || undefined,
+    formulaId: hasFormulaNumber ? Number(filters.formulaNumber) : undefined,
     from: filters.from || undefined,
     to: filters.to || undefined,
     search: filters.search || undefined,
@@ -75,7 +79,7 @@ export function AuditLogs() {
   const { data, loading, error, reload } = useData(() => db.logs.list(payload), [JSON.stringify(payload)]);
 
   const set = (patch: Partial<typeof filters>) => setFilters(f => ({ ...f, ...patch, page: 1 }));
-  const resetFilters = () => setFilters({ userId: '', action: '', entity: '', from: '', to: '', search: '', page: 1 });
+  const resetFilters = () => setFilters(INITIAL_FILTERS);
 
   const rows: any[] = data?.rows ?? [];
   const total = data?.total ?? 0;
@@ -96,7 +100,7 @@ export function AuditLogs() {
       </div>
 
       {/* Filtros */}
-      <div className="p-6 border-b border-zinc-100 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 bg-zinc-50/50">
+      <div className="p-6 border-b border-zinc-100 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 bg-zinc-50/50">
         <div className="lg:col-span-2 col-span-2">
           <label className="block text-xs font-semibold text-zinc-500 uppercase mb-1">Busca</label>
           <div className="relative">
@@ -114,6 +118,21 @@ export function AuditLogs() {
               </button>
             )}
           </div>
+        </div>
+
+        <div>
+          <label htmlFor="audit-formula-number" className="block text-xs font-semibold text-zinc-500 uppercase mb-1">Nº da fórmula</label>
+          <input
+            id="audit-formula-number"
+            type="text"
+            inputMode="numeric"
+            value={filters.formulaNumber}
+            onChange={e => {
+              if (/^\d{0,10}$/.test(e.target.value)) set({ formulaNumber: e.target.value });
+            }}
+            placeholder="Ex.: 295"
+            className="w-full px-3 py-2 rounded-lg border border-zinc-300 focus:ring-2 focus:ring-red-500 outline-none text-sm bg-white"
+          />
         </div>
 
         <div>
@@ -139,8 +158,8 @@ export function AuditLogs() {
 
         <div>
           <label className="block text-xs font-semibold text-zinc-500 uppercase mb-1">Entidade</label>
-          <select value={filters.entity} onChange={e => set({ entity: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg border border-zinc-300 focus:ring-2 focus:ring-red-500 outline-none text-sm bg-white">
+          <select value={hasFormulaNumber ? 'formulas' : filters.entity} disabled={hasFormulaNumber} onChange={e => set({ entity: e.target.value })}
+            className="w-full px-3 py-2 rounded-lg border border-zinc-300 focus:ring-2 focus:ring-red-500 outline-none text-sm bg-white disabled:bg-zinc-100">
             <option value="">Todas</option>
             {ENTITY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
@@ -158,7 +177,7 @@ export function AuditLogs() {
             className="w-full px-3 py-2 rounded-lg border border-zinc-300 focus:ring-2 focus:ring-red-500 outline-none text-sm bg-white" />
         </div>
 
-        <div className="col-span-2 lg:col-span-6 flex items-center justify-between">
+        <div className="col-span-full flex items-center justify-between">
           <span className="text-xs text-zinc-400 font-medium">{total.toLocaleString('pt-BR')} registro(s) encontrados</span>
           <button onClick={resetFilters}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-red-700 transition-colors">

@@ -7,6 +7,7 @@ import electronUpdater from 'electron-updater';
 import { Db } from './db';
 import { formatDbError } from './dbError';
 import { BRAND, COLORS } from '../config/branding';
+import type { AuditLogFilters } from '../src/types';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { autoUpdater } = electronUpdater;
@@ -127,7 +128,7 @@ ipcMain.handle('savedFormulas:delete', async (_, id, adminCreds, sessionToken) =
 
 // ─── Logs de auditoria ───────────────────────────────────────────────────────
 
-ipcMain.handle('logs:list', (_, filters) => db.listLogs(filters));
+ipcMain.handle('logs:list', (_, filters?: AuditLogFilters) => db.listLogs(filters));
 
 ipcMain.handle('app:show-message-box', async (_, options: { type?: 'none' | 'info' | 'error' | 'question' | 'warning'; title?: string; message: string }) => {
   return dialog.showMessageBox({

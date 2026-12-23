@@ -1,6 +1,18 @@
 export type UserRole = 'employee' | 'pharmacist' | 'manager' | 'admin';
 export interface User { id: number; name: string; username: string; role: UserRole }
 
+export interface AuditLogFilters {
+  userId?: number;
+  action?: string;
+  entity?: string;
+  formulaId?: number;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   employee: 'Funcionário',
   pharmacist: 'Farmacêutico',
