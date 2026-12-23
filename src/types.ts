@@ -26,6 +26,7 @@ export interface Insumo { id: number; name: string; created_at?: string }
 export interface FormulaItem { insumo_id: number; insumo_name: string; quantity: number; unit?: string }
 export interface BudgetItem { quantity: number; unit: string; value: number; is_selected?: boolean }
 export type PaymentStatus = 'pago' | 'parcial' | 'pagar_na_retirada';
+export type PickupPaymentDecision = 'keep' | 'deliver';
 export interface FormulaPaymentUpdate {
   payment_status: PaymentStatus;
   partial_payment_amount: number | null;
@@ -40,6 +41,7 @@ export interface FormulaFinalizationUpdate {
   expected_status: Formula['status'];
   expected: FormulaFinalizationValues;
   values: FormulaFinalizationValues;
+  pickup_payment?: PickupPaymentDecision;
 }
 export interface Formula {
   created_by_name: string | null;

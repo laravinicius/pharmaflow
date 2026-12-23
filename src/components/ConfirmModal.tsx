@@ -6,14 +6,15 @@ import { handleDialogArrowNavigation } from '../utils/enterNavigation';
 interface ConfirmModalProps {
   isOpen: boolean;
   title: string;
-  message: string;
+  message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   onConfirm: () => void;
+  onCancel?: () => void;
   onClose: () => void;
 }
 
-export function ConfirmModal({ isOpen, title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', onConfirm, onClose }: ConfirmModalProps) {
+export function ConfirmModal({ isOpen, title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', onConfirm, onClose, onCancel = onClose }: ConfirmModalProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -32,7 +33,7 @@ export function ConfirmModal({ isOpen, title, message, confirmLabel = 'Confirmar
             </div>
             <div>
               <h3 className="font-bold text-zinc-900 text-lg">{title}</h3>
-              <p className="text-xs text-zinc-500">{message}</p>
+              {message && <p className="text-xs text-zinc-500">{message}</p>}
             </div>
           </div>
           <button onClick={onClose} className="p-1 text-zinc-400 hover:text-zinc-600 transition-colors">
@@ -42,7 +43,7 @@ export function ConfirmModal({ isOpen, title, message, confirmLabel = 'Confirmar
         <div className="flex gap-3 pt-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={onCancel}
             className="flex-1 py-2.5 rounded-xl border border-zinc-300 font-semibold text-sm text-zinc-700 hover:bg-zinc-50 transition-colors"
           >
             {cancelLabel}

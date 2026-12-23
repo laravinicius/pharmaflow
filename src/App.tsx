@@ -305,6 +305,18 @@ function AppInner() {
     setActiveTab(listOrigin ? tab : 'insumos');
   };
 
+  const completePickupPayment = (delivered: boolean) => {
+    if (!delivered) {
+      backToFormulaList('confirmed');
+      return;
+    }
+    setListOrigin(null);
+    setListReturn(null);
+    setViewingFormula(null);
+    setTemplateFormula(null);
+    setActiveTab('history');
+  };
+
   const returnForList = (screenKey: string) => listReturn?.view.screenKey === screenKey ? listReturn : null;
 
   useEffect(() => {
@@ -784,7 +796,7 @@ function AppInner() {
               {activeTab === 'admin' && <AdminPanel user={user} />}
               {activeTab === 'recipe' && <RecipeForm user={user} template={templateFormula} onClearTemplate={() => setTemplateFormula(null)} onComplete={(dest) => { setTemplateFormula(null); setActiveTab(dest); }} />}
               {activeTab === 'formulaDetail' && viewingFormula && <RecipeForm user={user} formula={viewingFormula} initialLocked={!autoUnlockFormula} partialPaymentAmount={partialPaymentAmounts[viewingFormula.id] ?? ''} onPartialPaymentAmountChange={value => setPartialPaymentAmounts(current => value ? { ...current, [viewingFormula.id]: value } : Object.fromEntries(Object.entries(current).filter(([id]) => Number(id) !== viewingFormula.id)))} onBack={() => backToFormulaList('pending')} onComplete={(dest) => { setViewingFormula(null); setTemplateFormula(null); setAutoUnlockFormula(false); setActiveTab(dest); }} />}
-              {activeTab === 'confirmedDetail' && viewingFormula && <RecipeForm user={user} formula={viewingFormula} confirmed partialPaymentAmount={partialPaymentAmounts[viewingFormula.id] ?? ''} onPartialPaymentAmountChange={value => setPartialPaymentAmounts(current => value ? { ...current, [viewingFormula.id]: value } : Object.fromEntries(Object.entries(current).filter(([id]) => Number(id) !== viewingFormula.id)))} onBack={() => backToFormulaList('confirmed')} onComplete={(dest) => { setViewingFormula(null); setTemplateFormula(null); setActiveTab('confirmed'); }} />}
+              {activeTab === 'confirmedDetail' && viewingFormula && <RecipeForm user={user} formula={viewingFormula} confirmed partialPaymentAmount={partialPaymentAmounts[viewingFormula.id] ?? ''} onPartialPaymentAmountChange={value => setPartialPaymentAmounts(current => value ? { ...current, [viewingFormula.id]: value } : Object.fromEntries(Object.entries(current).filter(([id]) => Number(id) !== viewingFormula.id)))} onBack={() => backToFormulaList('confirmed')} onComplete={() => { setViewingFormula(null); setTemplateFormula(null); setActiveTab('confirmed'); }} onPickupPaymentComplete={listOrigin?.view.screenKey === 'confirmed-aguardando_retirada' ? completePickupPayment : undefined} />}
               {activeTab === 'pending' && <FormulaList screenKey="pending" variant="pending" title="Fórmulas Pendentes" subtitle="Fórmulas pendentes aguardando confirmação" statuses={['pending']} returnTo={returnForList('pending')} onReturnRestored={() => setListReturn(null)} onSelect={(f, view) => openFormula(f, view, 'formulaDetail')} onConfirm={(f, reasons, view) => { if (reasons.length === 0) { setConfirmedStage('em_producao'); setActiveTab('confirmed'); } else { openFormula(f, view, 'formulaDetail'); setMissingReasons(reasons); setMissingReasonsTarget('pending'); } }} />}
               {activeTab === 'confirmed' && <>
                 <div className="mb-5 flex gap-2 border-b border-zinc-200">

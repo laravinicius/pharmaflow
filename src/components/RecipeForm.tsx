@@ -5,7 +5,7 @@ import {
 import { COLORS, GRADIENTS } from '../../config/branding';
 import { motion } from 'motion/react';
 import { db } from '../services/lanDatabase';
-import { User, Customer, Insumo, Formula, FormulaItem, BudgetItem, SavedFormula } from '../types';
+import { User, Customer, Insumo, Formula, FormulaItem, BudgetItem, SavedFormula, PickupPaymentDecision } from '../types';
 import { formatCurrency, parseCurrency, currencyCaretPosition, formatDateBR, parseDateBR, formatDateToBR, stripDiacritics, formatQuantity, formatQuantityInput, parseQuantity, formatUnit } from '../utils/format';
 import { handleDialogArrowNavigation } from '../utils/enterNavigation';
 import { useData } from '../hooks/useData';
@@ -17,7 +17,7 @@ import { InsumoManager } from './InsumoManager';
 import { UnitCycle, INGREDIENT_UNITS, BUDGET_UNITS } from './UnitCycle';
 import { ConfirmModal } from './ConfirmModal';
 
-export function RecipeForm({ user, template, formula, confirmed = false, readOnly = false, initialLocked = true, partialPaymentAmount: savedPartialPaymentAmount = '', onPartialPaymentAmountChange, onClearTemplate, onBack, onComplete }: { user: User; template?: Formula | null; formula?: Formula | null; confirmed?: boolean; readOnly?: boolean; initialLocked?: boolean; partialPaymentAmount?: string; onPartialPaymentAmountChange?: (value: string | null) => void; onClearTemplate?: () => void; onBack?: () => void; onComplete: (dest: 'pending' | 'confirmed') => void }) {
+export function RecipeForm({ user, template, formula, confirmed = false, readOnly = false, initialLocked = true, partialPaymentAmount: savedPartialPaymentAmount = '', onPartialPaymentAmountChange, onClearTemplate, onBack, onComplete, onPickupPaymentComplete }: { user: User; template?: Formula | null; formula?: Formula | null; confirmed?: boolean; readOnly?: boolean; initialLocked?: boolean; partialPaymentAmount?: string; onPartialPaymentAmountChange?: (value: string | null) => void; onClearTemplate?: () => void; onBack?: () => void; onComplete: (dest: 'pending' | 'confirmed') => void; onPickupPaymentComplete?: (delivered: boolean) => void }) {
   const { data: customers, reload: reloadCustomers } = useData(() => db.customers.list());
   const { data: insumos, reload: reloadInsumos } = useData(() => db.insumos.list());
   const { data: savedFormulas } = useData(() => db.savedFormulas.list());
@@ -55,6 +55,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
   const [saveError, setSaveError] = useState('');
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showDiscardModal, setShowDiscardModal] = useState(false);
+  const [showPickupDeliveryPrompt, setShowPickupDeliveryPrompt] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [customerFocusIdx, setCustomerFocusIdx] = useState(-1);
   const [insumoFocusIdx, setInsumoFocusIdx] = useState(-1);
@@ -384,6 +385,8 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
     paymentFieldsChanged || (paymentMethod || null) !== originalFinalization.payment_method
   );
   const finalizationOnly = !!formula && formula.status !== 'cancelled' && (locked || readOnly);
+  const canOfferPickupDelivery = !!onPickupPaymentComplete && formula?.status === 'confirmed' &&
+    formula.delivery_status === 'aguardando_retirada' && formula.payment_status !== 'pago';
   const canSaveFinalization = finalizationHasChanges && !invalidDeliveryDate &&
     (!paymentFieldsChanged || !partialPaymentIsInvalid);
   const canSave = editingIngredientId === null && !!selectedCustomerId && items.length > 0 &&
@@ -494,37 +497,42 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
     } finally { setSaving(false); }
   };
 
-  const handleSaveConfirmed = async () => {
-    if (!formula || !canEditFields || !canSaveConfirmed) return;
-    setSaving(true);
-    try {
-      await db.formulas.update(formula.id, buildPayload('confirmed'), sessionToken ?? undefined);
-      onComplete('confirmed');
-    } catch (err: any) {
-      setSaveError(getSaveErrorMessage(err));
-    } finally { setSaving(false); }
-  };
-
-  const handleSaveFinalization = async () => {
-    if (!formula || !originalFinalization || !finalizationOnly || !canSaveFinalization || saving) return;
-    if (!sessionToken) {
-      setSaveError('Sessão inválida ou expirada. Entre novamente.');
+  const handleSaveDetails = async (pickupPayment?: PickupPaymentDecision) => {
+    if (!formula || !originalFinalization || saving) return;
+    if (!pickupPayment && canOfferPickupDelivery && paymentStatus === 'pago') {
+      setShowPickupDeliveryPrompt(true);
+      return;
+    }
+    setShowPickupDeliveryPrompt(false);
+    if (finalizationOnly ? !canSaveFinalization : !canEditFields || !canSaveConfirmed) {
+      if (pickupPayment) {
+        setSaveError(invalidDeliveryDate ? 'Informe uma previsão de entrega válida.' : 'Conclua a edição dos campos da fórmula antes de salvar.');
+      }
       return;
     }
     setSaving(true);
     try {
-      await db.formulas.updateFinalization(formula.id, {
-        expected_status: formula.status,
-        expected: originalFinalization,
-        values: {
-          delivery_date: parsedDeliveryDate,
-          payment_status: paymentStatus,
-          partial_payment_amount: paymentStatus === 'parcial'
-            ? currentPartialPaymentAmount : paymentFieldsChanged ? null : originalFinalization.partial_payment_amount,
-          payment_method: paymentMethod || null,
-        },
-      }, sessionToken);
-      onComplete(formula.status === 'pending' ? 'pending' : 'confirmed');
+      if (finalizationOnly) {
+        if (!sessionToken) throw new Error('Sessão inválida ou expirada. Entre novamente.');
+        await db.formulas.updateFinalization(formula.id, {
+          expected_status: formula.status,
+          expected: originalFinalization,
+          pickup_payment: pickupPayment,
+          values: {
+            delivery_date: parsedDeliveryDate,
+            payment_status: paymentStatus,
+            partial_payment_amount: paymentStatus === 'parcial'
+              ? currentPartialPaymentAmount : paymentFieldsChanged ? null : originalFinalization.partial_payment_amount,
+            payment_method: paymentMethod || null,
+          },
+        }, sessionToken);
+      } else {
+        await db.formulas.update(formula.id, {
+          ...buildPayload('confirmed'), pickup_payment: pickupPayment,
+        }, sessionToken ?? undefined);
+      }
+      if (pickupPayment) onPickupPaymentComplete?.(pickupPayment === 'deliver');
+      else onComplete(formula.status === 'pending' ? 'pending' : 'confirmed');
     } catch (err: any) {
       setSaveError(getSaveErrorMessage(err));
     } finally { setSaving(false); }
@@ -1327,6 +1335,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
                   setPartialPaymentAmount('');
                   onPartialPaymentAmountChange?.(null);
                 }
+                if (status === 'pago' && canOfferPickupDelivery) setShowPickupDeliveryPrompt(true);
               }}>
               <option value="">{confirmed || formula?.status === 'delivered' ? 'Não informado' : 'Selecione...'}</option>
               <option value="pago">Pago</option>
@@ -1384,7 +1393,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
         </div>
         {finalizationOnly && (
           <div className="mt-5 flex justify-end">
-            <button type="button" disabled={!canSaveFinalization || saving} onClick={handleSaveFinalization}
+            <button type="button" disabled={!canSaveFinalization || saving} onClick={() => handleSaveDetails()}
               className="px-5 py-2.5 rounded-xl text-white text-sm font-bold hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ background: GRADIENTS.secondary }}>
               {saving ? 'Salvando...' : 'Salvar alterações de Finalizar'}
@@ -1426,7 +1435,7 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
       {formula && confirmed && !locked && !readOnly && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="md:col-span-2">
-            <button type="button" disabled={!canSaveConfirmed || saving} onClick={handleSaveConfirmed}
+            <button type="button" disabled={!canSaveConfirmed || saving} onClick={() => handleSaveDetails()}
               className="w-full text-white py-3.5 rounded-xl font-bold text-base hover:opacity-90 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
               style={{ background: GRADIENTS.secondary }}>
               {saving ? 'Salvando...' : '💾 Salvar alterações'}
@@ -1478,6 +1487,10 @@ export function RecipeForm({ user, template, formula, confirmed = false, readOnl
         message="As alterações ainda não foram salvas. Deseja voltar para a lista mesmo assim?"
         confirmLabel="Descartar e voltar" cancelLabel="Continuar editando"
         onConfirm={returnToList} onClose={() => setShowDiscardModal(false)} />
+
+      <ConfirmModal isOpen={showPickupDeliveryPrompt} title="Deseja marcar a fórmula como ENTREGUE?"
+        confirmLabel="Sim" cancelLabel="Não" onConfirm={() => handleSaveDetails('deliver')}
+        onCancel={() => handleSaveDetails('keep')} onClose={() => setShowPickupDeliveryPrompt(false)} />
 
       {saveError && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"

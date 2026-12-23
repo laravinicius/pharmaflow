@@ -4,7 +4,7 @@ import type { ResultSetHeader } from 'mysql2/promise';
 import { formatDbError, isUnsupportedAuthPluginError } from './dbError';
 import { getDeliveryTimestamp } from './deliveryTime';
 import { describeFormulaChanges, type FormulaAuditFields, type FormulaAuditItems } from './formulaAudit';
-import { canViewSavedFormulas, type AuditLogFilters, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult } from '../src/types';
+import { canViewSavedFormulas, type AuditLogFilters, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult, type PickupPaymentDecision } from '../src/types';
 
 interface AdminVerifyResult {
   success: boolean;
@@ -39,6 +39,16 @@ const updateDeliveryStatusSql = `UPDATE formulas
   SET ${deliveredAtUpdate}, delivery_status=?,
       status=CASE WHEN ?='entregue' THEN 'delivered' WHEN status='delivered' THEN 'confirmed' ELSE status END
   WHERE id=? AND status<>'cancelled'`;
+
+const validatePickupPayment = (decision: PickupPaymentDecision | undefined, current: FormulaAuditRow, paymentStatus: string) => {
+  if (decision === undefined) return;
+  if ((decision !== 'deliver' && decision !== 'keep') || paymentStatus !== 'pago') {
+    throw new Error('Dados de pagamento na retirada inválidos.');
+  }
+  if (current.status !== 'confirmed' || current.delivery_status !== 'aguardando_retirada' || current.payment_status === 'pago') {
+    throw new Error('A fórmula foi alterada. Volte à lista e abra a fórmula novamente.');
+  }
+};
 
 interface SqlMetrics {
   queryCount: number;
@@ -795,8 +805,11 @@ export class Db {
     delivery_status?: string;
     cancel_reason?: string | null;
     status?: string;
+    pickup_payment?: PickupPaymentDecision;
   }, sessionToken?: string) {
     const actor = await this.resolveActor(sessionToken);
+    const pickupPayment = formula.pickup_payment;
+    if (pickupPayment !== undefined && actor.id === null) throw new Error('Sessão inválida ou expirada.');
     return this.applyFormulaUpdate(id, actor, 'update', async (conn, current) => {
       if (!current) throw new Error('Fórmula não encontrada.');
       const isConfirmed = current.status === 'confirmed';
@@ -808,6 +821,9 @@ export class Db {
       if (isConfirmed && formula.customer_id !== current.customer_id) {
         throw new Error('O cliente de uma fórmula confirmada é fixo.');
       }
+      const paymentStatus = formula.payment_status ?? current.payment_status ?? '';
+      validatePickupPayment(pickupPayment, current, paymentStatus);
+      const deliverOnPickup = pickupPayment === 'deliver';
 
       if (isConfirmed && status === 'cancelled') {
         if (!['em_producao', 'aguardando_retirada'].includes(current.delivery_status || 'em_producao')) {
@@ -826,10 +842,10 @@ export class Db {
             FROM customers c LEFT JOIN customers r ON r.id=c.responsible_id WHERE c.id=?`, [formula.customer_id]);
           customerPhone = customers[0]?.phone ?? '';
         }
-        const deliveryStatus = isConfirmed
+        let deliveryStatus = isConfirmed
           ? (current.delivery_status || 'em_producao')
           : (formula.delivery_status || (status === 'confirmed' ? 'em_producao' : current.delivery_status) || '');
-        const paymentStatus = formula.payment_status ?? current.payment_status ?? '';
+        if (deliverOnPickup) deliveryStatus = 'entregue';
         const partialPaymentAmount = paymentStatus === 'parcial'
           ? formula.partial_payment_amount ?? current.partial_payment_amount ?? null
           : null;
@@ -839,7 +855,7 @@ export class Db {
            formula.delivery_date ?? null, paymentStatus,
            partialPaymentAmount,
            formula.payment_method ?? null, deliveryStatus, getDeliveryTimestamp(), deliveryStatus, formula.cancel_reason ?? null,
-           status, id]
+           deliverOnPickup ? 'delivered' : status, id]
         );
         await conn.query('DELETE FROM budget_number_registry WHERE source_type=? AND source_id=?', ['formula', id]);
         await this.reserveBudgetNumber(conn, formula.budget_number, 'formula', id);
@@ -953,6 +969,7 @@ export class Db {
           (current.payment_method ?? null) !== expected.payment_method) {
         throw new Error('A fórmula foi alterada. Volte à lista e abra a fórmula novamente.');
       }
+      validatePickupPayment(update.pickup_payment, current, values.payment_status);
 
       const paymentChanged = values.payment_status !== (current.payment_status ?? '') ||
         values.partial_payment_amount !== currentAmount;
@@ -976,6 +993,9 @@ export class Db {
         'UPDATE formulas SET delivery_date=?, payment_status=?, partial_payment_amount=?, payment_method=? WHERE id=?',
         [values.delivery_date, values.payment_status, values.partial_payment_amount, values.payment_method, id]
       );
+      if (update.pickup_payment === 'deliver') {
+        await conn.query(updateDeliveryStatusSql, ['entregue', getDeliveryTimestamp(), 'entregue', 'entregue', id]);
+      }
     });
   }
 
