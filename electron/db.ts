@@ -3,6 +3,7 @@ import mysql from 'mysql2/promise';
 import type { ResultSetHeader } from 'mysql2/promise';
 import { formatDbError, isUnsupportedAuthPluginError } from './dbError';
 import { getDeliveryTimestamp } from './deliveryTime';
+import { describeFormulaChanges, type FormulaAuditFields, type FormulaAuditItems } from './formulaAudit';
 import { canViewSavedFormulas, type AuditLogFilters, type FormulaFinalizationUpdate, type FormulaPaymentUpdate, type InsumoUsage, type InsumoUsageResult } from '../src/types';
 
 interface AdminVerifyResult {
@@ -15,6 +16,9 @@ interface SessionUserResult {
   user?: { id: number; name: string; username: string; role: string };
   error?: string;
 }
+
+type FormulaAuditRow = mysql.RowDataPacket & FormulaAuditFields;
+type FormulaAuditAction = 'update' | 'update_status' | 'update_delivery_status' | 'verify' | 'unverify';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -612,6 +616,58 @@ export class Db {
 
   // ── Fórmulas ──────────────────────────────────────────────────────────────────
 
+  private async readFormulaAuditItems(conn: mysql.PoolConnection, id: number): Promise<FormulaAuditItems> {
+    const [ingredients] = await conn.query<Array<mysql.RowDataPacket & FormulaAuditItems['ingredients'][number]>>(
+      `SELECT fi.insumo_id, i.name AS insumo_name, fi.quantity, fi.unit
+       FROM formula_items fi JOIN insumos i ON i.id=fi.insumo_id WHERE fi.formula_id=? ORDER BY fi.id`, [id]
+    );
+    const [budgets] = await conn.query<Array<mysql.RowDataPacket & FormulaAuditItems['budgets'][number]>>(
+      'SELECT quantity, unit, value, is_selected FROM formula_budget_items WHERE formula_id=? ORDER BY id', [id]
+    );
+    return { ingredients, budgets };
+  }
+
+  private async applyFormulaUpdate(
+    id: number,
+    actor: { id: number | null; name: string },
+    action: FormulaAuditAction,
+    update: (conn: mysql.PoolConnection, current: FormulaAuditRow | undefined) => Promise<void>,
+    includeItems = false,
+  ): Promise<{ success: true }> {
+    if (!this.pool) throw new Error('Sem conexão com o servidor');
+    const conn = await this.pool.getConnection();
+    let changes: string[] = [];
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query<FormulaAuditRow[]>('SELECT * FROM formulas WHERE id=? FOR UPDATE', [id]);
+      const before = rows[0];
+      const previousItems = before && includeItems ? await this.readFormulaAuditItems(conn, id) : undefined;
+      await update(conn, before);
+      if (before) {
+        const [updated] = await conn.query<FormulaAuditRow[]>('SELECT * FROM formulas WHERE id=?', [id]);
+        const currentItems = includeItems ? await this.readFormulaAuditItems(conn, id) : undefined;
+        changes = describeFormulaChanges(before, updated[0], previousItems, currentItems);
+      }
+      await conn.commit();
+    } catch (e) {
+      await conn.rollback();
+      throw e;
+    } finally {
+      conn.release();
+    }
+
+    if (changes.length) {
+      const details = `Alterações na fórmula #${id}\n${changes.join('\n')}`;
+      const bytes = Buffer.from(details);
+      // A coluna action_logs.details comporta até 65.535 bytes.
+      const notice = '\nDetalhes restantes omitidos por limite de tamanho.';
+      const storedDetails = bytes.length <= 65_535 ? details
+        : bytes.subarray(0, 65_535 - Buffer.byteLength(notice)).toString('utf8').replace(/\uFFFD$/, '') + notice;
+      await this.logAction(actor, action, 'formulas', id, storedDetails);
+    }
+    return { success: true };
+  }
+
   async listFormulas(id?: number) {
     const formulas = await this.q<any[]>(`
       SELECT f.id, f.customer_id, c.name AS customer_name,
@@ -740,15 +796,8 @@ export class Db {
     cancel_reason?: string | null;
     status?: string;
   }, sessionToken?: string) {
-    if (!this.pool) throw new Error('Sem conexão com o servidor');
-    const conn = await this.pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      const [rows] = await conn.query<mysql.RowDataPacket[]>(
-        'SELECT status, customer_id, customer_phone, delivery_status, payment_status, partial_payment_amount FROM formulas WHERE id=? FOR UPDATE',
-        [id]
-      );
-      const current = rows[0];
+    const actor = await this.resolveActor(sessionToken);
+    return this.applyFormulaUpdate(id, actor, 'update', async (conn, current) => {
       if (!current) throw new Error('Fórmula não encontrada.');
       const isConfirmed = current.status === 'confirmed';
       const status = formula.status ?? 'pending';
@@ -805,40 +854,30 @@ export class Db {
             [id, bi.quantity, bi.unit ?? 'caps', bi.value ?? 0, bi.is_selected ? 1 : 0]);
         }
       }
-      await conn.commit();
-      const actor = await this.resolveActor(sessionToken);
-      await this.logAction(actor, 'update', 'formulas', id, `Fórmula atualizada (id ${id}).`);
-      return { success: true };
-    } catch (e) {
-      await conn.rollback();
-      throw e;
-    } finally {
-      conn.release();
-    }
+    }, true);
   }
 
   async updateFormulaStatus(id: number, status: string, sessionToken?: string) {
-    if (status === 'confirmed') {
-      await this.q('UPDATE formulas SET status=?, delivery_status=?, delivered_at=NULL WHERE id=?', [status, 'em_producao', id]);
-    } else {
-      await this.q('UPDATE formulas SET status=? WHERE id=?', [status, id]);
-    }
     const actor = await this.resolveActor(sessionToken);
-    await this.logAction(actor, 'update_status', 'formulas', id, `Status da fórmula ${id} alterado para ${status}.`);
-    return { success: true };
+    return this.applyFormulaUpdate(id, actor, 'update_status', async (conn) => {
+      if (status === 'confirmed') {
+        await conn.query('UPDATE formulas SET status=?, delivery_status=?, delivered_at=NULL WHERE id=?', [status, 'em_producao', id]);
+      } else {
+        await conn.query('UPDATE formulas SET status=? WHERE id=?', [status, id]);
+      }
+    });
   }
 
   async updateFormulaDeliveryStatus(id: number, deliveryStatus: string, sessionToken?: string) {
-    const result = await this.q<ResultSetHeader>(
-      updateDeliveryStatusSql,
-      [deliveryStatus, getDeliveryTimestamp(), deliveryStatus, deliveryStatus, id]
-    );
-    if (result.affectedRows === 0) {
-      throw new Error('A fórmula foi cancelada ou removida. Atualize a lista.');
-    }
     const actor = await this.resolveActor(sessionToken);
-    await this.logAction(actor, 'update_delivery_status', 'formulas', id, `Andamento da fórmula ${id} alterado para ${deliveryStatus}.`);
-    return { success: true };
+    return this.applyFormulaUpdate(id, actor, 'update_delivery_status', async (conn) => {
+      const [result] = await conn.query<ResultSetHeader>(
+        updateDeliveryStatusSql, [deliveryStatus, getDeliveryTimestamp(), deliveryStatus, deliveryStatus, id]
+      );
+      if (result.affectedRows === 0) {
+        throw new Error('A fórmula foi cancelada ou removida. Atualize a lista.');
+      }
+    });
   }
 
   async updateFormulaPayment(id: number, payment: FormulaPaymentUpdate, sessionToken: string) {
@@ -849,13 +888,8 @@ export class Db {
     if (!payment || !['pago', 'parcial', 'pagar_na_retirada'].includes(payment.payment_status)) {
       throw new Error('Status de pagamento inválido.');
     }
-    const conn = await this.pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      const [rows] = await conn.query<mysql.RowDataPacket[]>(
-        'SELECT status, delivery_status, payment_status, partial_payment_amount FROM formulas WHERE id=? FOR UPDATE', [id]
-      );
-      const formula = rows[0];
+    const actor = { id: session.user.id, name: session.user.name };
+    return this.applyFormulaUpdate(id, actor, 'update', async (conn, formula) => {
       if (!formula) throw new Error('Fórmula não encontrada.');
       if (formula.status !== 'delivered' || formula.delivery_status !== 'entregue') {
         throw new Error('Somente fórmulas entregues podem ter o pagamento editado no histórico.');
@@ -883,16 +917,7 @@ export class Db {
       }
       await conn.query('UPDATE formulas SET payment_status=?, partial_payment_amount=? WHERE id=?',
         [payment.payment_status, partialAmount, id]);
-      await conn.commit();
-      await this.logAction({ id: session.user.id, name: session.user.name }, 'update', 'formulas', id,
-        `Pagamento da fórmula ${id} alterado de ${formula.payment_status} para ${payment.payment_status}. Quantia parcial: ${formula.partial_payment_amount ?? 'não informada'} → ${partialAmount ?? 'não se aplica'}.`);
-      return { success: true };
-    } catch (e) {
-      await conn.rollback();
-      throw e;
-    } finally {
-      conn.release();
-    }
+    });
   }
 
   async updateFormulaFinalization(id: number, update: FormulaFinalizationUpdate, sessionToken: string) {
@@ -917,13 +942,8 @@ export class Db {
       throw new Error('Dados de pagamento inválidos.');
     }
 
-    const conn = await this.pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      const [rows] = await conn.query<mysql.RowDataPacket[]>(
-        'SELECT status, delivery_date, payment_status, partial_payment_amount, payment_method FROM formulas WHERE id=? FOR UPDATE', [id]
-      );
-      const current = rows[0];
+    const actor = { id: session.user.id, name: session.user.name };
+    return this.applyFormulaUpdate(id, actor, 'update', async (conn, current) => {
       if (!current) throw new Error('Fórmula não encontrada.');
       const currentAmount = current.partial_payment_amount == null ? null : Number(current.partial_payment_amount);
       if (current.status !== update.expected_status ||
@@ -956,16 +976,7 @@ export class Db {
         'UPDATE formulas SET delivery_date=?, payment_status=?, partial_payment_amount=?, payment_method=? WHERE id=?',
         [values.delivery_date, values.payment_status, values.partial_payment_amount, values.payment_method, id]
       );
-      await conn.commit();
-      await this.logAction({ id: session.user.id, name: session.user.name }, 'update', 'formulas', id,
-        `Finalização da fórmula ${id} atualizada. Previsão: ${expected.delivery_date ?? 'não informada'} → ${values.delivery_date ?? 'não informada'}; pagamento: ${expected.payment_status || 'não informado'} → ${values.payment_status || 'não informado'}; quantia parcial: ${expected.partial_payment_amount ?? 'não informada'} → ${values.partial_payment_amount ?? 'não informada'}; forma: ${expected.payment_method ?? 'não informada'} → ${values.payment_method ?? 'não informada'}.`);
-      return { success: true };
-    } catch (e) {
-      await conn.rollback();
-      throw e;
-    } finally {
-      conn.release();
-    }
+    });
   }
 
   async verifyFormula(id: number, sessionToken?: string, verified: boolean = true) {
@@ -973,14 +984,11 @@ export class Db {
     const session = await this.getSessionUser(sessionToken);
     if (session.user?.role !== 'manager') throw new Error('Apenas o perfil Gerente pode verificar fórmulas.');
     if (typeof verified !== 'boolean') throw new Error('Estado de verificação inválido.');
-    const result: any = await this.q('UPDATE formulas SET manager_verified=? WHERE id=?', [verified ? 1 : 0, id]);
-    if (!result?.affectedRows) {
-      const existing = await this.q<any[]>('SELECT id FROM formulas WHERE id=?', [id]);
-      if (!existing.length) throw new Error('Fórmula não encontrada.');
-    }
-    await this.logAction({ id: session.user.id, name: session.user.name }, verified ? 'verify' : 'unverify', 'formulas', id,
-      verified ? `Fórmula ${id} marcada como verificada no Histórico.` : `Verificação da fórmula ${id} removida no Histórico.`);
-    return { success: true };
+    const actor = { id: session.user.id, name: session.user.name };
+    return this.applyFormulaUpdate(id, actor, verified ? 'verify' : 'unverify', async (conn, current) => {
+      if (!current) throw new Error('Fórmula não encontrada.');
+      await conn.query('UPDATE formulas SET manager_verified=? WHERE id=?', [verified ? 1 : 0, id]);
+    });
   }
 
   async updateFormulasDeliveryStatus(ids: number[], deliveryStatus: string, sessionToken?: string) {
@@ -988,10 +996,9 @@ export class Db {
     const actor = await this.resolveActor(sessionToken);
     const deliveredAt = getDeliveryTimestamp();
     for (const id of ids) {
-      const result = await this.q<ResultSetHeader>(updateDeliveryStatusSql, [deliveryStatus, deliveredAt, deliveryStatus, deliveryStatus, id]);
-      if (result.affectedRows > 0) {
-        await this.logAction(actor, 'update_delivery_status', 'formulas', id, `Andamento da fórmula ${id} alterado para ${deliveryStatus}.`);
-      }
+      await this.applyFormulaUpdate(id, actor, 'update_delivery_status', async (conn) => {
+        await conn.query(updateDeliveryStatusSql, [deliveryStatus, deliveredAt, deliveryStatus, deliveryStatus, id]);
+      });
     }
     return { success: true };
   }

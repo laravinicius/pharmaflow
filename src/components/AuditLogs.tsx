@@ -12,6 +12,8 @@ const ACTION_OPTIONS = [
   { value: 'delete', label: 'Excluir' },
   { value: 'update_status', label: 'Alterar status' },
   { value: 'update_delivery_status', label: 'Alterar andamento' },
+  { value: 'verify', label: 'Verificar' },
+  { value: 'unverify', label: 'Remover verificação' },
 ];
 
 const ENTITY_OPTIONS = [
@@ -58,6 +60,20 @@ const formatLogDate = (ts: string) => {
   const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   return `${date} ${time}`;
 };
+
+function LogDetails({ entity, details }: { entity: string; details?: string | null }) {
+  if (!details) return '—';
+  if (entity !== 'formulas' || !details.startsWith('Alterações na fórmula #')) return details;
+  const [summary, ...changes] = details.split('\n');
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium text-zinc-700 hover:text-[#C5243E]">{summary}</summary>
+      <ul className="mt-2 list-disc space-y-1 pl-4 [overflow-wrap:anywhere]">
+        {changes.map((change, index) => <li key={index}>{change}</li>)}
+      </ul>
+    </details>
+  );
+}
 
 export function AuditLogs() {
   const { data: users } = useData(() => db.users.list());
@@ -210,7 +226,7 @@ export function AuditLogs() {
                     <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${actionBadge(r.action)}`}>{actionLabel(r.action)}</span>
                   </td>
                   <td className="px-6 py-3 text-sm text-zinc-600">{entityLabel(r.entity)}</td>
-                  <td className="px-6 py-3 text-sm text-zinc-500">{r.details || '—'}</td>
+                  <td className="px-6 py-3 text-sm text-zinc-500"><LogDetails entity={r.entity} details={r.details} /></td>
                 </tr>
               ))}
             </tbody>
